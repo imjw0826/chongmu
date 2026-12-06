@@ -27,8 +27,8 @@ const TripUI = (() => {
     dialog.showModal();
     if (!reducedMotion()) {
       dialog.querySelector('.card').animate(
-        [{ opacity: 0, transform: 'translateY(6px) scale(0.98)' }, { opacity: 1, transform: 'none' }],
-        { duration: 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        [{ opacity: 0, transform: 'translateY(8px) scale(0.96)' }, { opacity: 1, transform: 'none' }],
+        { duration: 250, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' } // --duration-fast, --ease-smooth-out
       );
     }
   }
@@ -40,7 +40,7 @@ const TripUI = (() => {
       if (!reducedMotion()) {
         await dialog.querySelector('.card').animate(
           [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(4px) scale(0.98)' }],
-          { duration: 130, easing: 'ease-in', fill: 'forwards' }
+          { duration: 150, easing: 'ease-in', fill: 'forwards' } // --duration-quick
         ).finished;
       }
       dialog.close();
