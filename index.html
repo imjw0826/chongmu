@@ -68,15 +68,20 @@
         <div class="row">
           <div style="flex:2">
             <label for="sessionCode">세션 코드</label>
-            <input id="sessionCode" type="text" placeholder="예: 제주도여행2024" />
+            <input id="sessionCode" type="text" placeholder="새 코드 만들기를 누르거나 받은 코드를 입력" autocomplete="off" autocapitalize="off" spellcheck="false" />
           </div>
           <div style="flex:0 0 auto">
             <label>&nbsp;</label>
-            <button id="joinSessionBtn" class="btn primary">세션 참가</button>
+            <div class="row" style="gap:6px">
+              <button id="newSessionCodeBtn" class="btn" type="button">새 코드 만들기</button>
+              <button id="joinSessionBtn" class="btn primary" type="button">세션 참가</button>
+            </div>
           </div>
         </div>
-        <div id="sessionStatus" style="display:none; margin-top:8px">
+        <p class="muted small" style="margin:8px 0 0">코드를 아는 사람은 누구나 이 정산을 보고 고칠 수 있어요. 새 코드 만들기로 추측하기 어려운 코드를 쓰세요.</p>
+        <div id="sessionStatus" class="row" style="display:none; margin-top:8px; gap:6px">
           <span class="tag">현재 세션: <strong id="currentSession"></strong></span>
+          <button id="copySessionLinkBtn" class="btn small" type="button"><span class="button-label">참가 링크 복사</span></button>
         </div>
       </div>
     </section>
@@ -114,7 +119,11 @@
           <div style="flex:1"></div>
           <div>
             <label for="expExchangeRate">환율 (1 외화 = ? 원)</label>
-            <input id="expExchangeRate" type="number" inputmode="decimal" min="0" step="0.01" placeholder="예: 1350" />
+            <div class="row" style="gap:6px">
+              <input id="expExchangeRate" type="number" inputmode="decimal" min="0" step="0.01" placeholder="예: 1350" style="flex:1" />
+              <button id="refreshRateBtn" class="btn small" type="button" title="오늘 환율 다시 불러오기">다시 불러오기</button>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">지출마다 이 환율이 저장돼요. 나중에 환율이 바뀌어도 금액은 그대로예요.</p>
           </div>
         </div>
         <div class="row align-start">
@@ -166,6 +175,11 @@
 
         <div id="balances"></div>
         <div class="separator"></div>
+        <div class="row settlements-head">
+          <h3 class="section-label">보낼 돈</h3>
+          <div style="flex:1"></div>
+          <button id="copySettlementBtn" class="btn small" type="button"><span class="button-label">결과 복사</span></button>
+        </div>
         <div id="settlements"></div>
       </section>
     </div>
@@ -253,8 +267,34 @@
     // Join Session
     document.getElementById('joinSessionBtn').addEventListener('click', () => {
       const sessionCode = document.getElementById('sessionCode').value.trim();
+      if (sessionCode && isWeakSessionCode(sessionCode) &&
+        !confirm('짧거나 단순한 코드는 다른 사람이 추측해 들어올 수 있어요. 이 코드로 계속할까요?')) return;
       joinSession(sessionCode);
     });
+
+    document.getElementById('newSessionCodeBtn').addEventListener('click', () => {
+      const input = document.getElementById('sessionCode');
+      input.value = generateSessionCode();
+      input.focus();
+      input.select();
+    });
+
+    document.getElementById('copySessionLinkBtn').addEventListener('click', async (e) => {
+      if (!currentSessionId) return;
+      const button = e.currentTarget;
+      const ok = await copyText(sessionLink(currentSessionId));
+      if (ok) flashButton(button, '복사했어요');
+      else alert('복사하지 못했습니다. 브라우저 권한을 확인하세요.');
+    });
+
+    // ?session=코드 로 들어오면 코드 칸을 채워 둔다(로그인 후 자동 참가)
+    (() => {
+      const code = new URLSearchParams(location.search).get('session');
+      if (code) {
+        document.getElementById('sessionCode').value = code.trim();
+        pendingSessionCode = code.trim();
+      }
+    })();
 
     // Currency change handler
     async function fetchExchangeRate(currency) {
@@ -264,13 +304,38 @@
         const res = await fetch(`https://api.exchangerate-api.com/v4/latest/${currency}`);
         const data = await res.json();
         if (data && data.rates && data.rates.KRW) {
-          return Math.round(data.rates.KRW * 100) / 100;
+          return { rate: Math.round(data.rates.KRW * 100) / 100, date: data.date || new Date().toISOString().slice(0, 10) };
         }
       } catch (e) {
         console.warn('Exchange rate API failed:', e);
       }
-      return 0; // 실패 시 0 반환
+      return { rate: 0, date: '' }; // 실패 시 0 반환
     }
+
+    async function loadRateInto(currency) {
+      const rateInput = document.getElementById('expExchangeRate');
+      rateInput.placeholder = '불러오는 중...';
+      const { rate, date } = await fetchExchangeRate(currency);
+      if (rate > 0) {
+        rateInput.value = rate;
+        rateInput.dataset.rateDate = date;
+        rateInput.placeholder = '예: ' + rate;
+      } else {
+        rateInput.value = '';
+        delete rateInput.dataset.rateDate;
+        rateInput.placeholder = '환율을 직접 입력하세요';
+      }
+    }
+
+    // 직접 고친 환율은 '직접 입력'으로 표시
+    document.getElementById('expExchangeRate').addEventListener('input', (e) => {
+      delete e.target.dataset.rateDate;
+    });
+
+    document.getElementById('refreshRateBtn').addEventListener('click', () => {
+      const currency = document.getElementById('expCurrency').value;
+      if (currency !== 'KRW') loadRateInto(currency);
+    });
 
     document.getElementById('expCurrency').addEventListener('change', async (e) => {
       const currency = e.target.value;
@@ -280,12 +345,10 @@
       if (currency === 'KRW') {
         rateRow.style.display = 'none';
         rateInput.value = '';
+        delete rateInput.dataset.rateDate;
       } else {
         rateRow.style.display = 'flex';
-        rateInput.placeholder = '로딩중...';
-        const rate = await fetchExchangeRate(currency);
-        rateInput.value = rate;
-        rateInput.placeholder = '예: ' + rate;
+        await loadRateInto(currency);
       }
     });
   </script>

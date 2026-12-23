@@ -15,6 +15,12 @@ const money = (n) => new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 }
 const byId = (id, participants = state.participants) => participants.find((p) => p.id === id);
 const nameOf = (id, participants = state.participants) => (byId(id, participants) || {}).name || '—';
 const clamp0 = (n) => Math.max(0, Math.round(Number(n || 0)));
+const formatForeign = (n) => new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 }).format(Number(n || 0));
+const formatRate = (n) => new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 }).format(Number(n || 0));
+function formatRateDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  return m ? `${Number(m[2])}/${Number(m[3])}` : iso;
+}
 
 function saveState() {
   localStorage.setItem(LS_KEY, JSON.stringify(state));
@@ -166,7 +172,7 @@ function renderExpenses() {
     const currencySymbols = { KRW: '₩', USD: '$', JPY: '¥', EUR: '€', CNY: '¥', GBP: '£' };
     const symbol = currencySymbols[exp.currency] || '₩';
     const amountDisplay = exp.currency && exp.currency !== 'KRW'
-      ? `${symbol} ${money(exp.originalAmount)} <span class="muted small">(₩${money(exp.amount)})</span>`
+      ? `${symbol} ${formatForeign(exp.originalAmount)} <span class="muted small">(₩${money(exp.amount)})</span><div class="muted small rate-note">1${escapeHtml(exp.currency)} = ₩${formatRate(exp.exchangeRate)}${exp.rateDate ? ` · ${escapeHtml(formatRateDate(exp.rateDate))} 기준` : ' · 직접 입력'}</div>`
       : `₩ ${money(exp.amount)}`;
 
     tr.innerHTML = `
@@ -230,6 +236,62 @@ function renderBalancesAndSettlements() {
     setDiv.appendChild(ul);
   }
 }
+
+// ======= Share text =======
+function buildSettlementText() {
+  const { balances, settlements } = compute();
+  const total = state.expenses.reduce((sum, e) => sum + Math.round(Number(e.amount) || 0), 0);
+  const lines = ['[정산 결과]', `총 지출 ₩${money(total)} · ${state.participants.length}명`];
+  if (settlements.length) {
+    lines.push('', '보낼 돈');
+    settlements.forEach((s) => lines.push(`- ${nameOf(s.from)} → ${nameOf(s.to)}: ₩${money(s.amount)}`));
+  } else {
+    lines.push('', '주고받을 돈이 없어요.');
+  }
+  lines.push('', '사람별 사용 금액');
+  state.participants.forEach((p) => {
+    const b = balances[p.id] || { owed: 0 };
+    lines.push(`- ${p.name}: ₩${money(b.owed)}`);
+  });
+  return lines.join('\n');
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+    area.remove();
+    return ok;
+  }
+}
+
+function flashButton(button, label) {
+  const labelEl = button.querySelector('.button-label') || button;
+  const previous = labelEl.textContent;
+  labelEl.textContent = label;
+  setTimeout(() => { labelEl.textContent = previous; }, 1600);
+}
+
+document.getElementById('copySettlementBtn').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  if (!state.expenses.length) {
+    alert('복사할 정산 내역이 없습니다.');
+    return;
+  }
+  const ok = await copyText(buildSettlementText());
+  if (ok) flashButton(button, '복사했어요');
+  else alert('복사하지 못했습니다. 브라우저 권한을 확인하세요.');
+});
 
 // ===== Helper: participant ops =====
 function renameParticipant(id) {
@@ -345,6 +407,7 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
   const currency = document.getElementById('expCurrency').value;
   const exchangeRate = currency === 'KRW' ? 1 : Number(document.getElementById('expExchangeRate').value || 1);
   const amount = Math.round(rawAmount * exchangeRate); // 원화로 변환
+  const rateDate = currency === 'KRW' ? '' : (document.getElementById('expExchangeRate').dataset.rateDate || '');
   const payerId = document.getElementById('expPayer').value;
   const beneficiaries = Array.from(document.querySelectorAll('#beneficiariesBox input:checked')).map((cb) => cb.value);
 
@@ -354,6 +417,10 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
   }
   if (!title) {
     alert('항목명을 입력하세요.');
+    return;
+  }
+  if (currency !== 'KRW' && !(exchangeRate > 0)) {
+    alert('환율을 입력하세요. (1 외화 = ? 원)');
     return;
   }
   if (!(amount > 0)) {
@@ -374,6 +441,11 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
     if (ex) {
       ex.title = title;
       ex.amount = amount;
+      ex.originalAmount = rawAmount;
+      ex.currency = currency;
+      ex.exchangeRate = exchangeRate;
+      if (rateDate) ex.rateDate = rateDate;
+      else delete ex.rateDate;
       ex.payerId = payerId;
       ex.beneficiaries = beneficiaries;
       const splitMode = document.getElementById('splitCustom').checked ? 'custom' : 'equal';
@@ -401,6 +473,7 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
   } else {
     const splitMode = document.getElementById('splitCustom').checked ? 'custom' : 'equal';
     const expense = { id: uuid(), title, amount, payerId, beneficiaries, splitMode, originalAmount: rawAmount, currency, exchangeRate };
+    if (rateDate) expense.rateDate = rateDate;
     if (splitMode === 'custom') {
       const shares = {};
       let sum = 0;
@@ -423,6 +496,7 @@ document.getElementById('addExpenseBtn').addEventListener('click', () => {
   document.getElementById('expCurrency').value = 'KRW';
   document.getElementById('exchangeRateRow').style.display = 'none';
   document.getElementById('expExchangeRate').value = '';
+  delete document.getElementById('expExchangeRate').dataset.rateDate;
   saveState();
   renderAll();
 });
@@ -433,6 +507,10 @@ document.getElementById('cancelEditBtn').addEventListener('click', () => {
   document.getElementById('cancelEditBtn').style.display = 'none';
   document.getElementById('expTitle').value = '';
   document.getElementById('expAmount').value = '';
+  document.getElementById('expCurrency').value = 'KRW';
+  document.getElementById('exchangeRateRow').style.display = 'none';
+  document.getElementById('expExchangeRate').value = '';
+  delete document.getElementById('expExchangeRate').dataset.rateDate;
   document.querySelectorAll('#beneficiariesBox input[type="checkbox"]').forEach((cb) => (cb.checked = true));
   document.getElementById('splitEqual').checked = true;
   document.getElementById('splitCustom').checked = false;
@@ -455,7 +533,21 @@ document.getElementById('expensesTable').addEventListener('click', (e) => {
     if (!ex) return;
     editingExpenseId = id;
     document.getElementById('expTitle').value = ex.title;
-    document.getElementById('expAmount').value = ex.amount;
+    const exCurrency = ex.currency || 'KRW';
+    document.getElementById('expCurrency').value = exCurrency;
+    document.getElementById('expAmount').value = exCurrency === 'KRW' ? ex.amount : (ex.originalAmount ?? ex.amount);
+    const rateInput = document.getElementById('expExchangeRate');
+    if (exCurrency === 'KRW') {
+      document.getElementById('exchangeRateRow').style.display = 'none';
+      rateInput.value = '';
+      delete rateInput.dataset.rateDate;
+    } else {
+      // 저장해 둔 환율을 그대로 보여 준다(다시 불러오지 않음)
+      document.getElementById('exchangeRateRow').style.display = 'flex';
+      rateInput.value = ex.exchangeRate || '';
+      if (ex.rateDate) rateInput.dataset.rateDate = ex.rateDate;
+      else delete rateInput.dataset.rateDate;
+    }
     document.getElementById('expPayer').value = ex.payerId;
     document.querySelectorAll('#beneficiariesBox input[type="checkbox"]').forEach((cb) => (cb.checked = ex.beneficiaries.includes(cb.value)));
     if (ex.splitMode === 'custom') {

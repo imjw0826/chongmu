@@ -22,12 +22,39 @@ const db = firebase.firestore();
 let currentUser = null;
 let currentSessionId = null;
 let unsubscribeSnapshot = null;
+let pendingSessionCode = null;
+
+// 추측하기 어려운 세션 코드 (예: trip-k7m2-9xqd-p4hw)
+function generateSessionCode() {
+    const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    return `trip-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
+}
+
+function isWeakSessionCode(code) {
+    return code.length < 12 || /^[0-9]+$/.test(code) || /^[가-힣]+[0-9]{0,4}$/.test(code);
+}
+
+function sessionLink(code) {
+    const url = new URL(location.href);
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('session', code);
+    return url.toString();
+}
 
 auth.onAuthStateChanged((user) => {
     currentUser = user;
     updateAuthUI();
     if (user) {
         console.log('Logged in as:', user.email);
+        if (pendingSessionCode && !currentSessionId) {
+            const code = pendingSessionCode;
+            pendingSessionCode = null;
+            joinSession(code);
+        }
     } else {
         console.log('Logged out');
         if (unsubscribeSnapshot) {

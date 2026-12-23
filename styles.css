@@ -615,3 +615,14 @@ body:has(#contactModal[open]) { overflow: hidden; }
   }
   .btn:active:not(:disabled), .icon-btn:active { transform: none; }
 }
+
+/* ── Settlement copy & pinned exchange rate ─────────────────────────────── */
+.settlements-head { align-items: center; margin-bottom: 4px; }
+.section-label {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.rate-note { margin-top: 2px; font-variant-numeric: tabular-nums; }
